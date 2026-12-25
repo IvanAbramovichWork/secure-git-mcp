@@ -92,6 +92,10 @@ class SecureRepository:
                 )
                 else "GIT_FAILED"
             )
+            if result.returncode == 128 and result.stderr.startswith(
+                (b"Author identity unknown\n", b"Committer identity unknown\n")
+            ):
+                code = "GIT_IDENTITY_MISSING"
             raise SafeGitError(code)
         return result.stdout
 

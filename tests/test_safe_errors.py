@@ -93,3 +93,32 @@ def test_invalid_regex_cannot_spoof_git_ownership_classification(repo):
             "test.txt",
         )
     assert exc.value.code == "GIT_FAILED"
+
+
+@pytest.mark.parametrize("role", ["AUTHOR", "COMMITTER"])
+async def test_commit_reports_missing_identity_without_stderr(repo, monkeypatch, role):
+    root = Path(repo.working_dir)
+    (root / "note.txt").write_text("staged")
+    repo.index.add(["note.txt"])
+    head = repo.head.commit
+    staged = repo.git.write_tree()
+    for key in ("user.name", "user.email"):
+        repo.git.config("--local", "--unset-all", key, with_exceptions=False)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    repo.git.config("user.useConfigOnly", "true")
+    for identity in ("AUTHOR", "COMMITTER"):
+        for field, value in (("NAME", "Test"), ("EMAIL", "test@example.org")):
+            key = f"GIT_{identity}_{field}"
+            if identity == role:
+                monkeypatch.delenv(key, raising=False)
+            else:
+                monkeypatch.setenv(key, value)
+    async with secure_connect(root) as session:
+        result = await session.call_tool("git_commit", {"message": "SECRET"})
+        assert result.is_error
+        assert text(result).startswith("GIT_IDENTITY_MISSING:")
+        assert "user.name" in text(result) and "user.email" in text(result)
+        assert "SECRET" not in text(result) and "fatal:" not in text(result)
+    assert repo.head.commit == head
+    assert repo.git.write_tree() == staged
